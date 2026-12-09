@@ -68,7 +68,7 @@ const roundNumber = (name) => Number(/^Round (\d+)$/.exec(name ?? "")?.[1] ?? -1
 const joinNames = (xs) => (xs.length < 3 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 function caption(round, lists) {
-  const leaders = (list) => list.rows.filter((r) => r.rank === lists.firstRank(list));
+  const leaders = (list) => list.rows.filter((r) => r.rank === lists.firstRank(list)).flatMap((r) => r.members ?? [r]);
   const who = (r) => `${r.names.map((n) => (Array.isArray(n) ? n[0] : n)).join(" & ")}`;
   const lines = [`🏏 ${round} Top 5s are in!`, ""];
   const bat = leaders(lists.batting);
@@ -185,7 +185,6 @@ async function main() {
   for (const [key, title, watermark] of specs) {
     const list = lists[key];
     if (!list.rows.length) continue;
-    const extra = list.alsoLevel ? `${list.alsoLevel} more also on ${list.rows.at(-1).big} · ` : "";
     const file = `NCU ${short} Top 5 ${key[0].toUpperCase()}${key.slice(1)}.png`;
     files.push(file);
     pages.push({
@@ -195,7 +194,7 @@ async function main() {
           title,
           watermark,
           eyebrow: `${round.toUpperCase()} · TOP 5`,
-          dateLine: `${extra}${when}`,
+          dateLine: when,
           rows: list.rows,
           footnote: key === "fielding" ? "Figures from PlayHQ scorecards" : "Figures from PlayHQ scorecards · * not out",
         },
@@ -203,7 +202,7 @@ async function main() {
       ),
     });
   }
-  await renderPngs(pages);
+  const crowded = await renderPngs(pages);
 
   const text = caption(round, lists);
   await writeFile(path.join(dir, "caption.txt"), text);
@@ -211,10 +210,11 @@ async function main() {
   const checks = [
     ...unscored.map((u) => `Not scored yet in PlayHQ — ${u}`),
     ...unfinished.map((u) => `Last day played but not finished in PlayHQ — ${u}`),
+    ...crowded.map((f) => `${path.basename(f)}: too many level to fit every name legibly — check the card`),
     ...lists.partnerships.doubts,
     ...Object.entries(lists)
       .filter(([, l]) => l.rows)
-      .flatMap(([k, l]) => l.rows.filter((r) => JSON.stringify(r.names).includes("Private player")).map((r) => `${k}: a private player (${r.club}, ${r.big}) is shown as "Private player"`)),
+      .flatMap(([k, l]) => l.rows.flatMap((r) => r.members ?? [r]).filter((r) => JSON.stringify(r.names).includes("Private player")).map((r) => `${k}: a private player (${r.club}, ${r.big}) is shown as "Private player"`)),
   ];
   const rel = path.relative(ROOT, dir).split(path.sep).join("/");
   const repo = process.env.GITHUB_REPOSITORY;

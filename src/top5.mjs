@@ -80,8 +80,9 @@ function inningsOf(cards) {
 
 /**
  * The top five by `key` (compared element by element, higher first), then `tiebreak` to order
- * equals. A sixth line is kept when it is level with the fifth; any more level with the fifth are
- * counted in `alsoLevel` rather than shown. Ranks are shared between equals ("=1").
+ * equals. Ranks are shared between equals ("=1"). A sixth line is kept when it is level with the
+ * fifth. When two or more more are level with the fifth, everyone on the fifth's figure goes into
+ * one shared row instead (with `members`), so nobody level is left off for want of room.
  */
 function topFive(items, key, tiebreak = () => 0) {
   const cmp = (a, b) => {
@@ -90,17 +91,28 @@ function topFive(items, key, tiebreak = () => 0) {
     return 0;
   };
   const sorted = [...items].sort((a, b) => cmp(a, b) || tiebreak(a, b));
-  let shown = sorted.slice(0, 5);
-  const levelWithFifth = sorted.slice(5).filter((x) => shown.length === 5 && cmp(x, shown[4]) === 0);
-  if (levelWithFifth.length === 1) shown = sorted.slice(0, 6);
-  const alsoLevel = levelWithFifth.length > 1 ? levelWithFifth.length : 0;
+  const ranked = (x) => {
+    const first = sorted.findIndex((y) => cmp(x, y) === 0);
+    const level = sorted.filter((y) => cmp(x, y) === 0).length > 1;
+    return { ...x, rank: `${level ? "=" : ""}${first + 1}` };
+  };
+  const fifth = sorted[4];
+  const levelWithFifth = fifth ? sorted.slice(5).filter((x) => cmp(x, fifth) === 0).length : 0;
+  if (levelWithFifth <= 1) return { rows: sorted.slice(0, 5 + levelWithFifth).map(ranked) };
+
+  const start = sorted.findIndex((y) => cmp(y, fifth) === 0);
+  const members = sorted.filter((y) => cmp(y, fifth) === 0).map(ranked);
+  const same = (k) => (members.every((m) => m[k] === members[0][k]) ? members[0][k] : null);
   return {
-    rows: shown.map((x) => {
-      const first = sorted.findIndex((y) => cmp(x, y) === 0);
-      const level = sorted.filter((y) => cmp(x, y) === 0).length > 1;
-      return { ...x, rank: `${level ? "=" : ""}${first + 1}` };
-    }),
-    alsoLevel,
+    rows: [
+      ...sorted.slice(0, start).map(ranked),
+      {
+        rank: members[0].rank,
+        big: same("big") ?? members[0].big.replace(/\*$/, ""),
+        small: same("small") ?? same("unit") ?? "",
+        members,
+      },
+    ],
   };
 }
 
@@ -165,6 +177,9 @@ export function fielding(cards) {
         names: [side.name(f.participantId, f.playerShortName)],
         big: String(total),
         small: [...parts, keeper && "wk"].filter(Boolean).join(" · "),
+        // For a shared row: the word under the figure, and what is left to say beside each name.
+        unit: stumpings || runOuts ? "dismissals" : parts[0],
+        detail: [...(stumpings || runOuts ? parts : []), keeper && "wk"].filter(Boolean).join(" · "),
         club: side.club,
         match: side.match,
         logo: side.logo,
@@ -184,6 +199,11 @@ export function fielding(cards) {
  * A wicket that names a batter who should not be in — a retirement, a private player's
  * placeholder id, a scorer's slip — leaves the pair uncertain; those innings are listed in
  * `doubts` for checking, and their stands are still counted.
+ *
+ * Two sanity checks drop stands outright (and say so in `doubts`): an innings whose fall of
+ * wickets has fewer wickets than batters dismissed gives no stands at all (a scorer who never
+ * entered it would otherwise make the whole total an unbroken opening stand), and a stand worth
+ * more than its two batters' runs plus every extra in the innings cannot be right.
  */
 export function partnerships(cards) {
   const items = [];
@@ -193,6 +213,18 @@ export function partnerships(cards) {
       .filter((b) => (b.batInstance ?? 1) === 1 && !/did not bat/i.test(b.dismissalType ?? ""))
       .sort((a, b) => a.batOrder - b.batOrder);
     if (order.length < 2) continue;
+    const where = `${side.club} (${side.match})`;
+    const fows = inn.fallOfWickets ?? [];
+    // "Retired out" is a wicket; not out, retired hurt and retired not out are not.
+    const outs = order.filter((b) => !/not out|retired(?! out)/i.test(b.dismissalType ?? "")).length;
+    if (fows.length < outs) {
+      doubts.push(
+        `${where} — fall of wickets incomplete in PlayHQ (${fows.length} of ${outs} wickets), its partnerships are left out: ${matchId}`,
+      );
+      continue;
+    }
+    const batted = (inn.batting ?? []).reduce((t, b) => t + (b.runsScored ?? 0), 0);
+    const extras = Math.max(0, (inn.runsScored ?? 0) - batted);
     const label = (b) => `${side.name(b.participantId, b.playerShortName)}`;
     const score = (b) => `${b.runsScored}${/not out|retired/i.test(b.dismissalType ?? "") ? "*" : ""}`;
     const queue = [...order];
@@ -203,6 +235,13 @@ export function partnerships(cards) {
     const add = (runs, unbroken) => {
       if (runs <= 0 || crease.length < 2) return;
       const pair = [...crease].sort((a, b) => a.batOrder - b.batOrder);
+      const most = pair[0].runsScored + pair[1].runsScored + extras;
+      if (runs > most) {
+        doubts.push(
+          `${where} — ${runs}-run ${ordinal(wicket + 1)} wkt stand left out: ${pair.map((b) => `${label(b)} ${score(b)}`).join(" & ")} plus ${extras} extras make at most ${most}: ${matchId}`,
+        );
+        return;
+      }
       items.push({
         names: pair.map((b) => [label(b), score(b)]),
         big: `${runs}${unbroken ? "*" : ""}`,
@@ -229,7 +268,7 @@ export function partnerships(cards) {
       if (queue.length) crease.push(queue.shift());
     }
     if ((inn.runsScored ?? 0) > prev) add(inn.runsScored - prev, true);
-    if (doubtful) doubts.push(`${side.club} (${side.match}) — partnership pairs may be wrong: ${matchId}`);
+    if (doubtful) doubts.push(`${where} — partnership pairs may be wrong: ${matchId}`);
   }
   return { ...topFive(items, (x) => [x.runs]), doubts };
 }

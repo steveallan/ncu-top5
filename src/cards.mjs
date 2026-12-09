@@ -36,10 +36,28 @@ const initials = (club) =>
 export async function cardHtml(card, ncuLogoPath) {
   const ncu = await dataUri(ncuLogoPath);
   const logos = new Map();
-  for (const r of card.rows) if (r.logo && !logos.has(r.logo)) logos.set(r.logo, await dataUri(r.logo));
+  for (const r of card.rows) if (r.logo && !r.members && !logos.has(r.logo)) logos.set(r.logo, await dataUri(r.logo));
   const highlightFirst = card.rows.length > 0 && !card.rows[0].rank.startsWith("=");
+  const nameText = (n) => (Array.isArray(n) ? n[0] : n);
   const rows = card.rows
     .map((r, i) => {
+      if (r.members) {
+        // Everyone level with fifth, in one row: name, then club, grade and their own figures.
+        const entries = r.members
+          .map((m) => {
+            const own = [m.big !== r.big && m.big, m.small !== r.small && (m.detail ?? m.small)].filter(Boolean).join(" · ");
+            return `<div class="ge"><div class="gn">${esc(m.names.map(nameText).join(" & "))}</div>
+<div class="gs"><b>${esc(m.club)}</b> · ${esc(m.match.split(" v ")[0])}${own ? ` · ${esc(own)}` : ""}</div></div>`;
+          })
+          .join("");
+        const grow = Math.max(1, r.members.length * 0.35);
+        return `<div class="row group" style="flex:${grow}">
+  <div class="rk">${esc(r.rank)}</div>
+  <div class="rn"><div class="big">${esc(r.big)}</div>${r.small ? `<div class="sm">${esc(r.small)}</div>` : ""}
+  <div class="sm">${r.members.length} level</div></div>
+  <div class="gl">${entries}</div>
+</div>`;
+      }
       const logo = r.logo && logos.get(r.logo);
       const names = r.names
         .map((n) =>
@@ -75,7 +93,7 @@ h1{font-family:'Bebas Neue';font-weight:400;font-size:102px;line-height:.95;marg
 h1 span{color:#d0312d}
 .dt{font-size:21px;font-weight:600;color:#a9b4dc;margin-top:6px}
 .list{position:absolute;left:64px;right:64px;top:258px;bottom:108px;display:flex;flex-direction:column;gap:12px}
-.row{flex:1;min-height:0;border-radius:12px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.1);
+.row{flex:1;min-height:104px;border-radius:12px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.1);
  display:flex;align-items:center;padding:0 24px 0 30px}
 .row.top{background:linear-gradient(90deg,#c22f2f,#a52a35);border-color:rgba(255,255,255,.18)}
 .rk{flex:none;font-family:'Bebas Neue';font-size:50px;width:70px;color:#a9b4dc}
@@ -97,9 +115,17 @@ h1 span{color:#d0312d}
 .ft{position:absolute;left:64px;right:64px;bottom:38px;display:flex;justify-content:space-between;align-items:baseline}
 .ft .o{font-size:18px;font-weight:800;letter-spacing:3.5px}
 .ft .s{font-size:18px;font-weight:600;color:#a9b4dc}
+.group{padding:14px 24px 14px 30px;align-items:center}
+.gl{--g:22px;flex:1;min-width:0;align-self:stretch;display:grid;
+ column-gap:28px;row-gap:calc(var(--g)*.45);align-content:center;overflow:hidden}
+.ge{min-width:0}
+.gn{font-size:var(--g);font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gs{font-size:calc(var(--g)*.7);font-weight:600;color:#a9b4dc;line-height:1.25;margin-top:2px;
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gs b{color:#fff;font-weight:700}
 .pair .nm{font-size:25px}
 .pair .sub{font-size:17px;margin-top:4px}
-</style></head><body class="${card.rows.some((r) => r.names.length > 1) ? "pair" : ""}">
+</style></head><body class="${card.rows.some((r) => !r.members && r.names.length > 1) ? "pair" : ""}">
 <div class="bar"></div><div class="wm">${esc(card.watermark)}</div>
 <div class="crest">${ncu ? `<img src="${ncu}">` : ""}</div>
 <div class="ht"><div class="eb">${esc(card.eyebrow)}</div>
@@ -107,21 +133,54 @@ h1 span{color:#d0312d}
 <div class="dt">${esc(card.dateLine)}</div></div>
 <div class="list">${rows}</div>
 <div class="ft"><div class="o">NORTHERN CRICKET UNION</div><div class="s">${esc(card.footnote)}</div></div>
+<script>
+// Sizes each shared row's names: one, two or three columns, whichever fits the largest type.
+// Returns true if even three columns at the smallest size do not fit.
+window.fitGroups = () => {
+  let crowded = false;
+  for (const gl of document.querySelectorAll(".gl")) {
+    const over = () => gl.scrollHeight > gl.clientHeight + 1 || [...gl.querySelectorAll(".gn,.gs")].some((e) => e.scrollWidth > e.clientWidth + 1);
+    const set = (cols, size) => {
+      gl.style.gridTemplateColumns = "repeat(" + cols + ",minmax(0,1fr))";
+      gl.style.setProperty("--g", size + "px");
+    };
+    let best = null;
+    for (const cols of [1, 2, 3]) {
+      for (let size = 30; size >= 11; size--) {
+        set(cols, size);
+        if (!over()) {
+          if (!best || size > best.size) best = { cols, size };
+          break;
+        }
+      }
+    }
+    if (best) set(best.cols, best.size);
+    else {
+      set(3, 11);
+      crowded = true;
+    }
+  }
+  return crowded;
+};
+</script>
 </body></html>`;
 }
 
-/** Renders each { file, html } to a PNG at `file`. */
+/** Renders each { file, html } to a PNG at `file`; returns the files whose shared row was too crowded. */
 export async function renderPngs(pages) {
   const { chromium } = await import("playwright");
   const browser = await chromium.launch();
+  const crowded = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1080, height: 1080 } });
     for (const { file, html } of pages) {
       await page.setContent(html, { waitUntil: "networkidle" });
       await page.evaluate(() => document.fonts.ready);
+      if (await page.evaluate(() => window.fitGroups())) crowded.push(file);
       await page.screenshot({ path: file });
     }
   } finally {
     await browser.close();
   }
+  return crowded;
 }
