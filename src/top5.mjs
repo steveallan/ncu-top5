@@ -138,12 +138,56 @@ export function batting(cards) {
   return topFive(items, (x) => [x.runs, x.notOut ? 1 : 0], (a, b) => a.balls - b.balls);
 }
 
+/** The bowler a dismissal is credited to, from text like "c: S Cook b: A Deller" or "lbw: L Willis". */
+function creditedBowler(text) {
+  return /(?:^|\s)(?:b|lbw|c&b):\s*([^:]*?)\s*$/.exec(text ?? "")?.[1] || null;
+}
+
+/**
+ * Hat-tricks, as the scorer recorded them in the bowling figures (PlayHQ's `hatTricks`; it is
+ * filled in whether or not the match was scored ball by ball). Where the dismissals name their
+ * bowlers, the fall of wickets must show three wickets in a row credited to the bowler, or the
+ * hat-trick is left out and listed in `doubts`. Where they do not, it is kept and listed for
+ * checking, as the scorecard cannot confirm it.
+ */
+export function hatTricks(cards) {
+  const items = [];
+  const doubts = [];
+  for (const { inn, matchId, bowling: side } of inningsOf(cards)) {
+    for (const b of inn.bowling ?? []) {
+      if (!(b.hatTricks > 0)) continue;
+      const name = side.name(b.participantId, b.playerShortName);
+      const what = `${name} (${side.club}, ${side.match}), ${b.wicketsTaken}/${b.runsConceded}`;
+      const byId = new Map((inn.batting ?? []).map((x) => [x.participantId, x]));
+      const credits = [...(inn.fallOfWickets ?? [])]
+        .sort((x, y) => x.order - y.order)
+        .map((fw) => creditedBowler(byId.get(fw.participantId)?.dismissalText));
+      let run = 0;
+      let best = 0;
+      for (const c of credits) best = Math.max(best, (run = c === b.playerShortName ? run + 1 : 0));
+      if (b.wicketsTaken < 3 || (credits.some(Boolean) && best < 3)) {
+        doubts.push(`Hat-trick left out: the scorecard does not show three wickets in a row for ${what}: ${matchId}`);
+        continue;
+      }
+      doubts.push(
+        credits.some(Boolean)
+          ? `Hat-trick: ${what} — three wickets in a row on the scorecard: ${matchId}`
+          : `Hat-trick: ${what} — the scorecard does not name bowlers, so it cannot be checked: ${matchId}`,
+      );
+      items.push({ participantId: b.participantId, inningsId: inn.id, name, club: side.club, match: side.match, count: b.hatTricks });
+    }
+  }
+  return { items, doubts };
+}
+
 export function bowling(cards) {
+  const hat = new Set(hatTricks(cards).items.map((h) => `${h.inningsId}:${h.participantId}`));
   const items = [];
   for (const { inn, bowling: side } of inningsOf(cards)) {
     for (const b of inn.bowling ?? []) {
       if (!b.wicketsTaken) continue;
       items.push({
+        badge: hat.has(`${inn.id}:${b.participantId}`) ? "Hat-trick" : undefined,
         names: [side.name(b.participantId, b.playerShortName)],
         big: `${b.wicketsTaken}/${b.runsConceded}`,
         small: `${oversText(b.oversBowled)} overs`,

@@ -45,7 +45,9 @@ export async function cardHtml(card, ncuLogoPath) {
         // Everyone level with fifth, in one row: name, then club, grade and their own figures.
         const entries = r.members
           .map((m) => {
-            const own = [m.big !== r.big && m.big, m.small !== r.small && (m.detail ?? m.small)].filter(Boolean).join(" · ");
+            const own = [m.big !== r.big && m.big, m.small !== r.small && (m.detail ?? m.small), m.badge && m.badge.toLowerCase()]
+              .filter(Boolean)
+              .join(" · ");
             return `<div class="ge"><div class="gn">${esc(m.names.map(nameText).join(" & "))}</div>
 <div class="gs"><b>${esc(m.club)}</b> · ${esc(m.match.split(" v ")[0])}${own ? ` · ${esc(own)}` : ""}</div></div>`;
           })
@@ -59,11 +61,12 @@ export async function cardHtml(card, ncuLogoPath) {
 </div>`;
       }
       const logo = r.logo && logos.get(r.logo);
+      const tag = r.badge ? ` <span class="tag">${esc(r.badge)}</span>` : "";
       const names = r.names
-        .map((n) =>
+        .map((n, k) =>
           Array.isArray(n)
-            ? `<div class="nm">${esc(n[0])} <span class="sc">${esc(n[1])}</span></div>`
-            : `<div class="nm">${esc(n)}</div>`,
+            ? `<div class="nm">${esc(n[0])} <span class="sc">${esc(n[1])}</span>${k === 0 ? tag : ""}</div>`
+            : `<div class="nm">${esc(n)}${k === 0 ? tag : ""}</div>`,
         )
         .join("");
       return `<div class="row${i === 0 && highlightFirst ? " top" : ""}">
@@ -111,6 +114,9 @@ h1 span{color:#d0312d}
 .top .sc{color:#ffe1de}
 .sub{font-size:19px;font-weight:600;color:#a9b4dc;margin-top:6px;line-height:1.25}
 .sub b{color:#fff;font-weight:700}
+.tag{display:inline-block;vertical-align:middle;margin-left:10px;padding:5px 10px 4px;border-radius:6px;
+ background:#d0312d;color:#fff;font-size:14px;font-weight:800;letter-spacing:2px;text-transform:uppercase;line-height:1}
+.row.top .tag{background:#fff;color:#c22f2f}
 .top .sub{color:#ffe1de}
 .ft{position:absolute;left:64px;right:64px;bottom:38px;display:flex;justify-content:space-between;align-items:baseline}
 .ft .o{font-size:18px;font-weight:800;letter-spacing:3.5px}

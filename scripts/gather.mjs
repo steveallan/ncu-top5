@@ -15,7 +15,7 @@ import { appendFile, mkdir, readFile, readdir, writeFile } from "node:fs/promise
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentSeason, gradeMatches, grades, scorecard } from "../src/playhq.mjs";
-import { batting, bowling, clubName, fielding, gradeLabel, partnerships, setExcluded } from "../src/top5.mjs";
+import { batting, bowling, clubName, fielding, gradeLabel, hatTricks, partnerships, setExcluded } from "../src/top5.mjs";
 import { cardHtml, renderPngs } from "../src/cards.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -80,6 +80,13 @@ function caption(round, lists) {
   if (bowl.length)
     lines.push(
       `🎯 Best bowling: ${joinNames(bowl.map((r) => `${who(r)} ${r.big} (${r.club} ${r.match.split(" v ")[0]})`))}`,
+    );
+  const hats = lists.hatTricks.items;
+  if (hats.length)
+    lines.push(
+      `🎩 Hat-trick${hats.length > 1 ? "s" : ""}: ${joinNames(
+        hats.map((h) => `${h.name}${h.count > 1 ? ` (${h.count} of them!)` : ""} for ${h.club} ${h.match.split(" v ")[0]}`),
+      )}`,
     );
   const stand = leaders(lists.partnerships);
   if (stand.length)
@@ -167,6 +174,7 @@ async function main() {
     batting: batting(cards),
     bowling: bowling(cards),
     partnerships: partnerships(cards),
+    hatTricks: hatTricks(cards),
     fielding: fielding(cards),
     firstRank: (list) => list.rows[0]?.rank,
   };
@@ -212,6 +220,7 @@ async function main() {
     ...unfinished.map((u) => `Last day played but not finished in PlayHQ — ${u}`),
     ...crowded.map((f) => `${path.basename(f)}: too many level to fit every name legibly — check the card`),
     ...lists.partnerships.doubts,
+    ...lists.hatTricks.doubts,
     ...Object.entries(lists)
       .filter(([, l]) => l.rows)
       .flatMap(([k, l]) => l.rows.flatMap((r) => r.members ?? [r]).filter((r) => JSON.stringify(r.names).includes("Private player")).map((r) => `${k}: a private player (${r.club}, ${r.big}) is shown as "Private player"`)),
