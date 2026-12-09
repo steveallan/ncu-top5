@@ -219,7 +219,7 @@ async function main() {
     ...unscored.map((u) => `Not scored yet in PlayHQ — ${u}`),
     ...unfinished.map((u) => `Last day played but not finished in PlayHQ — ${u}`),
     ...crowded.map((f) => `${path.basename(f)}: too many level to fit every name legibly — check the card`),
-    ...[...missingLogos].map((c) => `${c}: logo would not download from PlayHQ, initials shown instead — rerun the Gather workflow`),
+    ...[...missingLogos].map((c) => `${c}: logo would not download from PlayHQ, initials shown instead — see the run log`),
     ...lists.partnerships.doubts,
     ...lists.hatTricks.doubts,
     ...Object.entries(lists)

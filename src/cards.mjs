@@ -1,6 +1,10 @@
 // The 1080×1080 Facebook card, as one HTML page per card, rendered to PNG with Playwright.
 
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -8,22 +12,52 @@ const esc = (s) =>
 /** Clubs whose logo could not be downloaded (shown as initials), for the issue's checks. */
 export const missingLogos = new Set();
 
-async function dataUri(url, club) {
-  if (!url.startsWith("http")) {
-    return readFile(url).then((b) => `data:image/jpeg;base64,${b.toString("base64")}`, () => null);
-  }
-  // A logo download now and then fails on the runner (R9's Pacific City came out as "PC"), so try a few times.
+// Club logos are kept in assets/logos, named for a hash of their PlayHQ URL (a new logo is a new
+// URL, so a new file). PlayHQ's image host has refused some logos to the GitHub runner while
+// serving them anywhere else (R9's Pacific City came out as "PC" twice), so a logo is downloaded
+// only the first time it is seen, and the workflow commits it.
+const LOGO_DIR = fileURLToPath(new URL("../assets/logos/", import.meta.url));
+const TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif", svg: "image/svg+xml" };
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36";
+const logoKey = (url) => createHash("sha1").update(url).digest("hex").slice(0, 16);
+const asUri = (type, buf) => `data:${type};base64,${buf.toString("base64")}`;
+
+/** Downloads a club logo into assets/logos (if it is not there already); true if it is there. */
+export async function saveLogo(url) {
+  const key = logoKey(url);
+  for (const ext of Object.keys(TYPES)) if (existsSync(path.join(LOGO_DIR, `${key}.${ext}`))) return true;
+  let why = "";
   for (let attempt = 1; attempt <= 4; attempt++) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
-      const type = res.headers.get("content-type") ?? "";
-      if (res.ok && type.startsWith("image/")) {
-        return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString("base64")}`;
+      const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(15000) });
+      const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();
+      const ext = Object.keys(TYPES).find((e) => TYPES[e] === type);
+      if (res.ok && ext) {
+        await mkdir(LOGO_DIR, { recursive: true });
+        await writeFile(path.join(LOGO_DIR, `${key}.${ext}`), Buffer.from(await res.arrayBuffer()));
+        return true;
       }
-    } catch {
-      // try again
+      why = `HTTP ${res.status} ${type}`;
+    } catch (e) {
+      why = e.message;
     }
     await new Promise((r) => setTimeout(r, attempt * 1500));
+  }
+  console.log(`Logo download failed (${why}): ${url}`);
+  return false;
+}
+
+async function dataUri(url, club) {
+  if (!url.startsWith("http")) {
+    return readFile(url).then((b) => asUri("image/jpeg", b), () => null);
+  }
+  if (await saveLogo(url)) {
+    const key = logoKey(url);
+    for (const [ext, type] of Object.entries(TYPES)) {
+      const file = path.join(LOGO_DIR, `${key}.${ext}`);
+      if (existsSync(file)) return asUri(type, await readFile(file));
+    }
   }
   if (club) missingLogos.add(club);
   return null;
