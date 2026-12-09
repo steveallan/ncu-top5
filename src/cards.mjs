@@ -5,18 +5,28 @@ import { readFile } from "node:fs/promises";
 const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-async function dataUri(url) {
-  try {
-    if (!url.startsWith("http")) {
-      return `data:image/jpeg;base64,${(await readFile(url)).toString("base64")}`;
-    }
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const type = res.headers.get("content-type") ?? "image/jpeg";
-    return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString("base64")}`;
-  } catch {
-    return null;
+/** Clubs whose logo could not be downloaded (shown as initials), for the issue's checks. */
+export const missingLogos = new Set();
+
+async function dataUri(url, club) {
+  if (!url.startsWith("http")) {
+    return readFile(url).then((b) => `data:image/jpeg;base64,${b.toString("base64")}`, () => null);
   }
+  // A logo download now and then fails on the runner (R9's Pacific City came out as "PC"), so try a few times.
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      const type = res.headers.get("content-type") ?? "";
+      if (res.ok && type.startsWith("image/")) {
+        return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString("base64")}`;
+      }
+    } catch {
+      // try again
+    }
+    await new Promise((r) => setTimeout(r, attempt * 1500));
+  }
+  if (club) missingLogos.add(club);
+  return null;
 }
 
 const initials = (club) =>
@@ -36,7 +46,7 @@ const initials = (club) =>
 export async function cardHtml(card, ncuLogoPath) {
   const ncu = await dataUri(ncuLogoPath);
   const logos = new Map();
-  for (const r of card.rows) if (r.logo && !r.members && !logos.has(r.logo)) logos.set(r.logo, await dataUri(r.logo));
+  for (const r of card.rows) if (r.logo && !r.members && !logos.has(r.logo)) logos.set(r.logo, await dataUri(r.logo, r.club));
   const highlightFirst = card.rows.length > 0 && !card.rows[0].rank.startsWith("=");
   const nameText = (n) => (Array.isArray(n) ? n[0] : n);
   const rows = card.rows

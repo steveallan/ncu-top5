@@ -16,7 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { currentSeason, gradeMatches, grades, scorecard } from "../src/playhq.mjs";
 import { batting, bowling, clubName, fielding, gradeLabel, hatTricks, partnerships, setExcluded } from "../src/top5.mjs";
-import { cardHtml, renderPngs } from "../src/cards.mjs";
+import { cardHtml, missingLogos, renderPngs } from "../src/cards.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOW_DAYS = 7;
@@ -219,6 +219,7 @@ async function main() {
     ...unscored.map((u) => `Not scored yet in PlayHQ — ${u}`),
     ...unfinished.map((u) => `Last day played but not finished in PlayHQ — ${u}`),
     ...crowded.map((f) => `${path.basename(f)}: too many level to fit every name legibly — check the card`),
+    ...[...missingLogos].map((c) => `${c}: logo would not download from PlayHQ, initials shown instead — rerun the Gather workflow`),
     ...lists.partnerships.doubts,
     ...lists.hatTricks.doubts,
     ...Object.entries(lists)
